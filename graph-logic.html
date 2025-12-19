@@ -1,0 +1,493 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Qdrant HNSW: Timeline Control</title>
+    <style>
+        :root {
+            --bg-color: #0b0b10;
+            --panel-bg: rgba(20, 20, 25, 0.9);
+            --accent: #ff2d55;
+            --cyan: #00e5ff;
+            --text-mute: #889;
+            --border: 1px solid rgba(255,255,255,0.1);
+        }
+
+        body { 
+            margin: 0; overflow: hidden; background: var(--bg-color); 
+            font-family: 'Segoe UI', Roboto, sans-serif; color: white;
+            user-select: none;
+        }
+
+        /* --- UI Layout --- */
+        #ui-container {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none;
+            display: flex; flex-direction: column; justify-content: space-between;
+            padding: 20px; box-sizing: border-box;
+        }
+
+        /* Top Header */
+        header { pointer-events: auto; }
+        h1 { margin: 0; color: var(--accent); font-size: 1.4rem; text-shadow: 0 0 15px rgba(255,45,85,0.4); }
+        .subtitle { color: var(--text-mute); font-size: 0.9rem; }
+
+        /* Left: Layer Info */
+        #layer-info {
+            position: absolute; top: 80px; left: 20px;
+            width: 280px;
+            background: var(--panel-bg);
+            border: var(--border);
+            border-radius: 8px;
+            padding: 15px;
+            pointer-events: auto;
+            backdrop-filter: blur(10px);
+        }
+        .info-title { color: var(--cyan); font-weight: bold; margin-bottom: 8px; border-bottom: 1px solid #333; padding-bottom: 5px; }
+        .layer-row { margin-bottom: 12px; font-size: 0.85rem; }
+        .layer-badge { display: inline-block; padding: 2px 6px; border-radius: 4px; font-size: 0.75rem; font-weight: bold; margin-right: 5px; }
+        .lb-2 { background: rgba(255, 45, 85, 0.2); color: #ff2d55; border: 1px solid #ff2d55; }
+        .lb-1 { background: rgba(255, 255, 255, 0.1); color: #ccc; border: 1px solid #666; }
+        .lb-0 { background: rgba(0, 229, 255, 0.2); color: #00e5ff; border: 1px solid #00e5ff; }
+
+        /* Right: Live Log */
+        #log-panel {
+            position: absolute; top: 80px; right: 20px;
+            width: 300px; height: 150px;
+            background: var(--panel-bg);
+            border: var(--border);
+            border-radius: 8px;
+            display: flex; flex-direction: column;
+            pointer-events: auto;
+            backdrop-filter: blur(10px);
+        }
+        #log-display {
+            padding: 15px;
+            font-family: monospace;
+            font-size: 0.9rem;
+            color: #eee;
+            display: flex; align-items: center; justify-content: center;
+            text-align: center;
+            height: 100%;
+        }
+        .step-count {
+            position: absolute; top: 5px; right: 10px; font-size: 0.7rem; color: #555;
+        }
+
+        /* Bottom: Timeline Controls */
+        #timeline-controls {
+            width: 100%; max-width: 800px;
+            margin: 0 auto;
+            background: var(--panel-bg);
+            border: var(--border);
+            border-radius: 12px;
+            padding: 15px 25px;
+            pointer-events: auto;
+            display: flex; flex-direction: column; gap: 10px;
+            backdrop-filter: blur(10px);
+            margin-bottom: 20px;
+        }
+
+        .control-row { display: flex; align-items: center; gap: 15px; }
+        
+        button {
+            background: var(--accent); color: white; border: none;
+            padding: 8px 20px; border-radius: 6px; font-weight: bold; cursor: pointer;
+            width: 80px;
+        }
+        button:hover { filter: brightness(1.2); }
+
+        /* Scrubber Slider */
+        input[type=range] {
+            -webkit-appearance: none; width: 100%; background: transparent;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none; height: 16px; width: 16px; border-radius: 50%;
+            background: var(--cyan); margin-top: -6px; cursor: pointer;
+            box-shadow: 0 0 10px var(--cyan);
+        }
+        input[type=range]::-webkit-slider-runnable-track {
+            width: 100%; height: 4px; cursor: pointer; background: #333; border-radius: 2px;
+        }
+        
+    </style>
+
+    <!-- Import Map -->
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+</head>
+<body>
+
+<div id="ui-container">
+    <header>
+        <h1>Qdrant HNSW Visualization</h1>
+        <div class="subtitle">Hierarchical Navigable Small World Graph</div>
+    </header>
+
+    <div id="layer-info">
+        <div class="info-title">Why Layers?</div>
+        <div class="layer-row">
+            <span class="layer-badge lb-2">Layer 2</span> 
+            <strong>The Expressway</strong><br>
+            Sparse. Long links. Used to "zoom" across the vector space quickly to the general neighborhood.
+        </div>
+        <div class="layer-row">
+            <span class="layer-badge lb-1">Layer 1</span>
+            <strong>Arterial Roads</strong><br>
+            Medium density. Bridges the gap between the global search and local details.
+        </div>
+        <div class="layer-row">
+            <span class="layer-badge lb-0">Layer 0</span>
+            <strong>Local Streets</strong><br>
+            Contains ALL vectors. Used for the final, high-precision search to find the exact nearest neighbor.
+        </div>
+    </div>
+
+    <div id="log-panel">
+        <div class="step-count">STEP <span id="step-num">0</span> / <span id="total-steps">0</span></div>
+        <div id="log-display">Click "Start Search" to begin</div>
+    </div>
+
+    <div id="timeline-controls">
+        <div class="control-row">
+            <button id="playPauseBtn">Play</button>
+            <input type="range" id="scrubber" min="0" max="0" step="0.01" value="0">
+        </div>
+        <div style="font-size: 0.8rem; color:#666; text-align: center;">
+            Drag slider to rewind/forward • Spacebar to Pause
+        </div>
+    </div>
+</div>
+
+<script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    // --- Config ---
+    const CONFIG = {
+        nodeCount: 200,
+        layerGap: 25,
+        planeSize: 100,
+        colors: {
+            bg: 0x0b0b10,
+            node: 0x444444,
+            link: 0x2a2a2a,
+            agent: 0xff2d55,
+            target: 0x00e5ff
+        }
+    };
+
+    // --- State ---
+    let scene, camera, renderer, controls;
+    let nodes = [];
+    let agentMesh, targetBeamMesh;
+    
+    // Timeline Data
+    let timeline = []; // Stores { pos: Vec3, text: string, layer: int } per step
+    let isPlaying = false;
+    let currentTime = 0; // Float: 0.0 to timeline.length
+    let maxTime = 0;
+    
+    // UI Refs
+    const scrubber = document.getElementById('scrubber');
+    const playBtn = document.getElementById('playPauseBtn');
+    const logDisplay = document.getElementById('log-display');
+    const stepNum = document.getElementById('step-num');
+    const totalSteps = document.getElementById('total-steps');
+
+    init();
+    animate();
+
+    function init() {
+        // 1. Three.js Setup
+        scene = new THREE.Scene();
+        scene.background = new THREE.Color(CONFIG.colors.bg);
+        scene.fog = new THREE.Fog(CONFIG.colors.bg, 60, 200);
+
+        camera = new THREE.PerspectiveCamera(45, window.innerWidth/window.innerHeight, 0.1, 1000);
+        camera.position.set(0, 60, 140);
+
+        renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.body.appendChild(renderer.domElement);
+
+        controls = new OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.target.set(0, 25, 0);
+
+        // Lights
+        const ambient = new THREE.AmbientLight(0xffffff, 0.6);
+        scene.add(ambient);
+        const pLight = new THREE.PointLight(0xffffff, 0.8);
+        pLight.position.set(50, 100, 50);
+        scene.add(pLight);
+
+        // 2. Build World
+        createLayers();
+        createNodesAndLinks();
+        
+        // Agents
+        agentMesh = new THREE.Mesh(
+            new THREE.SphereGeometry(1.5, 32, 32),
+            new THREE.MeshStandardMaterial({ color: CONFIG.colors.agent, emissive: CONFIG.colors.agent, emissiveIntensity: 0.5 })
+        );
+        agentMesh.visible = false;
+        scene.add(agentMesh);
+
+        targetBeamMesh = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.5, 0.5, CONFIG.layerGap*3.5, 8),
+            new THREE.MeshBasicMaterial({ color: CONFIG.colors.target, transparent: true, opacity: 0.3 })
+        );
+        targetBeamMesh.visible = false;
+        scene.add(targetBeamMesh);
+
+        // 3. Logic Initialization (Pre-calculate a search path)
+        generateSearchPath();
+
+        // 4. Events
+        playBtn.addEventListener('click', togglePlay);
+        scrubber.addEventListener('input', onScrub);
+        scrubber.addEventListener('mousedown', () => isPlaying = false); // Stop playing when user grabs slider
+        window.addEventListener('resize', onResize);
+        window.addEventListener('keydown', (e) => { if(e.code === 'Space') togglePlay(); });
+    }
+
+    // --- World Gen ---
+    function createLayers() {
+        for(let i=0; i<3; i++) {
+            const grid = new THREE.GridHelper(CONFIG.planeSize, 20, 0x333333, 0x1a1a1a);
+            grid.position.y = i * CONFIG.layerGap;
+            scene.add(grid);
+            
+            // Text Label Sprite
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d');
+            canvas.width = 256; canvas.height = 128;
+            ctx.fillStyle = i===2 ? '#ff2d55' : (i===0 ? '#00e5ff' : '#aaaaaa');
+            ctx.font = 'bold 30px Arial';
+            ctx.fillText(`Layer ${i}`, 10, 50);
+            ctx.font = '20px Arial';
+            ctx.fillStyle = '#666';
+            ctx.fillText(i===2 ? "Sparse" : (i===0 ? "Dense" : "Medium"), 10, 80);
+            
+            const tex = new THREE.CanvasTexture(canvas);
+            const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex }));
+            sprite.position.set(-CONFIG.planeSize/2 - 10, i*CONFIG.layerGap + 5, -CONFIG.planeSize/2);
+            sprite.scale.set(20, 10, 1);
+            scene.add(sprite);
+        }
+    }
+
+    function createNodesAndLinks() {
+        // Generate random nodes with HNSW layer distribution
+        const geo = new THREE.SphereGeometry(0.8, 16, 16);
+        const mat = new THREE.MeshLambertMaterial({ color: CONFIG.colors.node });
+
+        for(let i=0; i<CONFIG.nodeCount; i++) {
+            const r = Math.random() * (CONFIG.planeSize/2 - 2);
+            const theta = Math.random() * Math.PI * 2;
+            const x = r * Math.cos(theta);
+            const z = r * Math.sin(theta);
+            
+            // Layer height determination (Geometric distribution roughly)
+            let maxLayer = 0;
+            const rand = Math.random();
+            if(i===0) maxLayer = 2; // Guarantee entry
+            else if(rand < 0.05) maxLayer = 2;
+            else if(rand < 0.2) maxLayer = 1;
+
+            const node = { id: i, x, z, maxLayer, connections: {0:[],1:[],2:[]} };
+            nodes.push(node);
+
+            // Visuals
+            for(let l=0; l<=maxLayer; l++) {
+                const m = new THREE.Mesh(geo, mat);
+                m.position.set(x, l*CONFIG.layerGap, z);
+                m.scale.setScalar(1 + l*0.5);
+                scene.add(m);
+                
+                // Vertical ghost line
+                if(l>0) {
+                    const pts = [new THREE.Vector3(x,(l-1)*CONFIG.layerGap,z), new THREE.Vector3(x,l*CONFIG.layerGap,z)];
+                    const line = new THREE.Line(
+                        new THREE.BufferGeometry().setFromPoints(pts),
+                        new THREE.LineBasicMaterial({ color: 0x444444, transparent: true, opacity: 0.2 })
+                    );
+                    scene.add(line);
+                }
+            }
+        }
+
+        // Generate connections (Naive)
+        [0,1,2].forEach(l => {
+            const layerNodes = nodes.filter(n => n.maxLayer >= l);
+            layerNodes.forEach(node => {
+                // Connect to k nearest
+                const k = l===0 ? 3 : 4;
+                const neighbors = layerNodes
+                    .filter(n => n.id !== node.id)
+                    .map(n => ({ n, dist: Math.hypot(n.x-node.x, n.z-node.z) }))
+                    .sort((a,b) => a.dist - b.dist)
+                    .slice(0, k);
+                
+                node.connections[l] = neighbors.map(o => o.n);
+                
+                // Draw Links
+                neighbors.forEach(nb => {
+                    const pts = [new THREE.Vector3(node.x, l*CONFIG.layerGap, node.z), new THREE.Vector3(nb.n.x, l*CONFIG.layerGap, nb.n.z)];
+                    const line = new THREE.Line(
+                        new THREE.BufferGeometry().setFromPoints(pts),
+                        new THREE.LineBasicMaterial({ color: CONFIG.colors.link, transparent: true, opacity: l===0?0.1:0.3 })
+                    );
+                    scene.add(line);
+                });
+            });
+        });
+    }
+
+    // --- The Brain: Generate Path Timeline ---
+    function generateSearchPath() {
+        // 1. Pick Target
+        const r = Math.random() * (CONFIG.planeSize/2 - 5);
+        const theta = Math.random() * Math.PI * 2;
+        const tx = r * Math.cos(theta);
+        const tz = r * Math.sin(theta);
+
+        targetBeamMesh.position.set(tx, CONFIG.layerGap, tz);
+        targetBeamMesh.visible = true;
+
+        timeline = [];
+        let currNode = nodes.find(n => n.maxLayer === 2);
+        let currLayer = 2;
+
+        // Helper to add frame
+        const addFrame = (pos, text) => {
+            timeline.push({ pos: pos.clone(), text, layer: currLayer });
+        };
+
+        // Step 0: Entry
+        let pos = new THREE.Vector3(currNode.x, currLayer*CONFIG.layerGap, currNode.z);
+        addFrame(pos, "Entry Point: Top Layer (Expressway)");
+
+        while(currLayer >= 0) {
+            let changed = true;
+            while(changed) {
+                changed = false;
+                const currDist = Math.hypot(currNode.x - tx, currNode.z - tz);
+                
+                // Add a "Thinking" frame
+                addFrame(pos, `Scanning neighbors in Layer ${currLayer}...`);
+
+                // Find best neighbor
+                const neighbors = currNode.connections[currLayer];
+                let bestN = null;
+                let bestD = currDist;
+
+                for(const n of neighbors) {
+                    const d = Math.hypot(n.x - tx, n.z - tz);
+                    if(d < bestD) {
+                        bestD = d;
+                        bestN = n;
+                    }
+                }
+
+                if(bestN) {
+                    currNode = bestN;
+                    pos = new THREE.Vector3(currNode.x, currLayer*CONFIG.layerGap, currNode.z);
+                    addFrame(pos, `Moving to closer node (Dist: ${bestD.toFixed(1)})`);
+                    changed = true;
+                }
+            }
+
+            if(currLayer > 0) {
+                currLayer--;
+                pos = new THREE.Vector3(currNode.x, currLayer*CONFIG.layerGap, currNode.z);
+                addFrame(pos, `Dropping to Layer ${currLayer} (Refining search)`);
+            } else {
+                addFrame(pos, "Target Found: Exact Nearest Neighbor!");
+                break;
+            }
+        }
+
+        // Setup Timeline UI
+        maxTime = timeline.length - 1;
+        scrubber.max = maxTime;
+        totalSteps.innerText = maxTime;
+        
+        // Start visuals
+        agentMesh.visible = true;
+        updateSceneFromTime(0);
+    }
+
+    // --- Timeline Logic ---
+    function togglePlay() {
+        isPlaying = !isPlaying;
+        playBtn.innerText = isPlaying ? "Pause" : "Play";
+        if(currentTime >= maxTime) currentTime = 0; // Restart if at end
+    }
+
+    function onScrub() {
+        currentTime = parseFloat(scrubber.value);
+        updateSceneFromTime(currentTime);
+    }
+
+    function updateSceneFromTime(time) {
+        // Clamp
+        if(time < 0) time = 0;
+        if(time > maxTime) time = maxTime;
+
+        // Indices
+        const idx = Math.floor(time);
+        const nextIdx = Math.min(idx + 1, timeline.length - 1);
+        const alpha = time - idx; // Fractional part for interpolation
+
+        const frameA = timeline[idx];
+        const frameB = timeline[nextIdx];
+
+        // 1. Update Agent Position (Lerp)
+        agentMesh.position.lerpVectors(frameA.pos, frameB.pos, alpha);
+
+        // 2. Update Text (Snap to current integer step)
+        logDisplay.innerHTML = frameA.text;
+        stepNum.innerText = idx;
+
+        // 3. Highlight Style based on Layer
+        if(frameA.layer === 2) logDisplay.style.color = "#ff2d55";
+        else if(frameA.layer === 0) logDisplay.style.color = "#00e5ff";
+        else logDisplay.style.color = "#ffffff";
+    }
+
+    // --- Main Loop ---
+    function animate() {
+        requestAnimationFrame(animate);
+
+        if(isPlaying) {
+            currentTime += 0.03; // Playback speed
+            if(currentTime >= maxTime) {
+                currentTime = maxTime;
+                isPlaying = false;
+                playBtn.innerText = "Replay";
+            }
+            scrubber.value = currentTime;
+            updateSceneFromTime(currentTime);
+        }
+
+        controls.update();
+        renderer.render(scene, camera);
+    }
+
+    function onResize() {
+        camera.aspect = window.innerWidth/window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+    }
+</script>
+</body>
+</html>

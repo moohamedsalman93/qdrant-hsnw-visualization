@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Qdrant Real-World Example: Movies</title>
+    <style>
+        :root {
+            --bg-color: #111;
+            --panel-bg: rgba(20, 20, 30, 0.9);
+            --accent: #00e5ff; /* Cyan for SciFi */
+            --highlight: #ff2d55;
+            --border: 1px solid rgba(255,255,255,0.15);
+        }
+
+        body { 
+            margin: 0; overflow: hidden; background: var(--bg-color); 
+            font-family: 'Segoe UI', Roboto, sans-serif; color: white;
+        }
+
+        #ui-layer {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none;
+            display: flex; flex-direction: column; justify-content: space-between;
+            padding: 20px; box-sizing: border-box;
+        }
+
+        /* Data Card (The "Real Time" part) */
+        #data-card {
+            position: absolute; top: 20px; right: 20px;
+            width: 320px;
+            background: var(--panel-bg);
+            border: 1px solid var(--accent);
+            border-radius: 8px;
+            padding: 20px;
+            pointer-events: auto;
+            box-shadow: 0 0 30px rgba(0, 229, 255, 0.1);
+            transition: all 0.2s;
+        }
+
+        .card-header { font-size: 0.8rem; text-transform: uppercase; color: #888; margin-bottom: 5px; }
+        .card-title { font-size: 1.4rem; font-weight: bold; color: white; margin-bottom: 5px; }
+        .card-meta { font-size: 0.9rem; color: var(--accent); margin-bottom: 15px; }
+        .card-desc { font-size: 0.85rem; color: #ccc; line-height: 1.4; }
+
+        /* Layer Explanations */
+        #layer-labels {
+            position: absolute; top: 20px; left: 20px;
+            pointer-events: auto;
+        }
+        .layer-tag {
+            background: var(--panel-bg);
+            border-left: 4px solid #555;
+            padding: 10px 15px;
+            margin-bottom: 10px;
+            width: 250px;
+            backdrop-filter: blur(5px);
+        }
+        .l-2 { border-color: #ff2d55; }
+        .l-1 { border-color: #ffcc00; }
+        .l-0 { border-color: #00e5ff; }
+        .tag-title { font-weight: bold; font-size: 0.9rem; display: block; }
+        .tag-sub { font-size: 0.75rem; color: #aaa; }
+
+        /* Controls */
+        #controls {
+            align-self: center;
+            width: 90%; max-width: 600px;
+            background: var(--panel-bg);
+            padding: 15px 30px;
+            border-radius: 12px;
+            pointer-events: auto;
+            border: var(--border);
+            text-align: center;
+            margin-bottom: 20px;
+        }
+        
+        button {
+            background: var(--accent); border: none; padding: 10px 25px;
+            color: #000; font-weight: bold; border-radius: 20px; cursor: pointer;
+            margin-bottom: 10px; font-size: 1rem;
+        }
+        button:hover { background: white; box-shadow: 0 0 15px var(--accent); }
+
+        input[type=range] { width: 100%; accent-color: var(--accent); cursor: pointer; }
+    </style>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+</head>
+<body>
+
+<div id="ui-layer">
+    <div id="layer-labels">
+        <div class="layer-tag l-2">
+            <span class="tag-title">Layer 2: Broad Genres</span>
+            <span class="tag-sub">Example: "Action", "Romance", "Docs"</span>
+        </div>
+        <div class="layer-tag l-1">
+            <span class="tag-title">Layer 1: Sub-Genres</span>
+            <span class="tag-sub">Example: "Sci-Fi Action", "80s Action"</span>
+        </div>
+        <div class="layer-tag l-0">
+            <span class="tag-title">Layer 0: Specific Movies</span>
+            <span class="tag-sub">Contains every single movie in DB.</span>
+        </div>
+    </div>
+
+    <div id="data-card">
+        <div class="card-header">Current Node Data</div>
+        <div id="card-content">
+            <div class="card-title">Ready</div>
+            <div class="card-meta">-</div>
+            <div class="card-desc">Click "Find Matrix" to start.</div>
+        </div>
+    </div>
+
+    <div id="controls">
+        <button id="searchBtn">Find "The Matrix"</button>
+        <br>
+        <input type="range" id="scrubber" min="0" max="0" step="0.01" value="0">
+        <div style="font-size:0.8rem; color:#666; margin-top:5px;">Drag to Scrub Timeline</div>
+    </div>
+</div>
+
+<script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    // --- Configuration ---
+    const CONFIG = {
+        layerGap: 30,
+        nodeCount: 180,
+        colors: {
+            bg: 0x111111,
+            node: 0x444444,
+            link: 0x222222,
+            agent: 0xffffff
+        }
+    };
+
+    // --- State ---
+    let scene, camera, renderer, controls;
+    let nodes = [];
+    let agentMesh, targetBeam;
+    let timeline = [];
+    let isPlaying = false;
+    let currentTime = 0;
+    
+    // UI
+    const cardTitle = document.querySelector('.card-title');
+    const cardMeta = document.querySelector('.card-meta');
+    const cardDesc = document.querySelector('.card-desc');
+    const scrubber = document.getElementById('scrubber');
+    const btn = document.getElementById('searchBtn');
+
+    // Init
+    init();
+    animate();
+
+    function init() {
+        scene = new THREE.Scene();
+        scene.background = new THREE.Color(CONFIG.colors.bg);
+        scene.fog = new THREE.Fog(CONFIG.colors.bg, 50, 250);
+
+        camera = new THREE.PerspectiveCamera(45, window.innerWidth/window.innerHeight, 0.1, 1000);
+        camera.position.set(80, 70, 120);
+
+        renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.body.appendChild(renderer.domElement);
+
+        controls = new OrbitControls(camera, renderer.domElement);
+        controls.target.set(0, 30, 0);
+        controls.autoRotate = true;
+        controls.autoRotateSpeed = 0.5;
+
+        // Lights
+        scene.add(new THREE.AmbientLight(0xffffff, 0.5));
+        const pl = new THREE.PointLight(0xffffff, 1);
+        pl.position.set(50, 100, 50);
+        scene.add(pl);
+
+        // --- FIX: Define Target BEFORE Creating World ---
+        // Force "The Matrix" location in Action Quadrant
+        const targetX = 35;
+        const targetZ = 35;
+        window.targetVector = { x: targetX, z: targetZ };
+
+        // Create Target Beam
+        targetBeam = new THREE.Mesh(
+            new THREE.CylinderGeometry(1, 1, 100, 16),
+            new THREE.MeshBasicMaterial({ color: 0x00e5ff, transparent: true, opacity: 0.2 })
+        );
+        targetBeam.position.set(targetX, 30, targetZ);
+        targetBeam.visible = false;
+        scene.add(targetBeam);
+
+        // --- Create World now that target is defined ---
+        createWorld();
+
+        // Agent
+        agentMesh = new THREE.Mesh(
+            new THREE.SphereGeometry(2, 32, 32),
+            new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.8 })
+        );
+        agentMesh.visible = false;
+        scene.add(agentMesh);
+
+        btn.addEventListener('click', startSearch);
+        scrubber.addEventListener('input', () => {
+            currentTime = parseFloat(scrubber.value);
+            isPlaying = false;
+            updateFromTime(currentTime);
+        });
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth/window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+    }
+
+    function getNodeData(x, z, layer, id) {
+        let category = "";
+        
+        // Simple quadrant logic
+        if (x < 0 && z < 0) { category = "Romance"; }
+        else if (x > 0 && z < 0) { category = "Comedy"; }
+        else if (x < 0 && z > 0) { category = "Documentary"; }
+        else { category = "Action"; } // Target Quadrant
+
+        if (layer === 2) {
+            return { title: `${category} Hub`, meta: "Global Category", desc: `Entry point for all ${category} movies.` };
+        } 
+        else if (layer === 1) {
+            let sub = category;
+            if (category === "Action") sub = (x > 20) ? "Sci-Fi Action" : "Historical Action";
+            return { title: `${sub} Cluster`, meta: "Sub-Genre", desc: `Narrowing down to ${sub} style films.` };
+        } 
+        else {
+            if (category === "Action") {
+                if(id % 3 === 0) return { title: "Terminator 2", meta: "Movie (1991)", desc: "Cyborg assassin sent back in time." };
+                if(id % 3 === 1) return { title: "RoboCop", meta: "Movie (1987)", desc: "Part man. Part machine. All cop." };
+                return { title: "Blade Runner", meta: "Movie (1982)", desc: "A blade runner must pursue and terminate four replicants." };
+            }
+            return { title: `Generic ${category} Movie #${id}`, meta: "Movie Item", desc: "A standard film in this category." };
+        }
+    }
+
+    function createWorld() {
+        const geo = new THREE.SphereGeometry(1, 16, 16);
+        const mat = new THREE.MeshLambertMaterial({ color: CONFIG.colors.node });
+
+        for(let i=0; i<CONFIG.nodeCount; i++) {
+            const r = Math.random() * 60;
+            const theta = Math.random() * Math.PI * 2;
+            const x = r * Math.cos(theta);
+            const z = r * Math.sin(theta);
+
+            let maxLayer = 0;
+            const rnd = Math.random();
+            if(i===0) maxLayer = 2; 
+            else if(rnd < 0.05) maxLayer = 2; 
+            else if(rnd < 0.20) maxLayer = 1;
+
+            const data = getNodeData(x, z, maxLayer, i);
+            const node = { id: i, x, z, maxLayer, connections: {0:[],1:[],2:[]}, data: data };
+            nodes.push(node);
+
+            for(let l=0; l<=maxLayer; l++) {
+                const mesh = new THREE.Mesh(geo, mat);
+                mesh.position.set(x, l*CONFIG.layerGap, z);
+                
+                if(x>0 && z>0) mesh.material = new THREE.MeshLambertMaterial({ color: 0x005577 }); 
+                else mesh.material = mat;
+
+                const scale = 1 + (l*0.8);
+                mesh.scale.set(scale, scale, scale);
+                scene.add(mesh);
+
+                if(l>0) {
+                    const lineGeo = new THREE.BufferGeometry().setFromPoints([
+                        new THREE.Vector3(x, (l-1)*CONFIG.layerGap, z),
+                        new THREE.Vector3(x, l*CONFIG.layerGap, z)
+                    ]);
+                    const line = new THREE.Line(lineGeo, new THREE.LineBasicMaterial({ color: 0x333, transparent: true, opacity: 0.3 }));
+                    scene.add(line);
+                }
+            }
+        }
+
+        // Connections
+        [2, 1, 0].forEach(l => {
+            const layerNodes = nodes.filter(n => n.maxLayer >= l);
+            layerNodes.forEach(node => {
+                const neighbors = layerNodes
+                    .filter(n => n.id !== node.id)
+                    .map(n => ({ n, d: Math.hypot(n.x-node.x, n.z-node.z) }))
+                    .sort((a,b) => a.d - b.d)
+                    .slice(0, l===0?3:4);
+                
+                node.connections[l] = neighbors.map(o => o.n);
+
+                neighbors.forEach(nb => {
+                    const lineGeo = new THREE.BufferGeometry().setFromPoints([
+                        new THREE.Vector3(node.x, l*CONFIG.layerGap, node.z),
+                        new THREE.Vector3(nb.n.x, l*CONFIG.layerGap, nb.n.z)
+                    ]);
+                    const op = l===2 ? 0.4 : (l===1 ? 0.2 : 0.05);
+                    const col = l===2 ? 0xff2d55 : 0x555555;
+                    scene.add(new THREE.Line(lineGeo, new THREE.LineBasicMaterial({ color: col, transparent: true, opacity: op })));
+                });
+            });
+        });
+        
+        // Inject "The Matrix" at the nearest node to target
+        let bestDist = Infinity;
+        let matrixNode = null;
+        nodes.forEach(n => {
+            if(n.maxLayer === 0) {
+                // Now window.targetVector is guaranteed to exist
+                const d = Math.hypot(n.x - window.targetVector.x, n.z - window.targetVector.z);
+                if(d < bestDist) { bestDist = d; matrixNode = n; }
+            }
+        });
+
+        if(matrixNode) {
+            matrixNode.data = { title: "THE MATRIX", meta: "Target Found!", desc: "A computer hacker learns from mysterious rebels about the true nature of his reality." };
+            const halo = new THREE.Mesh(new THREE.SphereGeometry(2,16,16), new THREE.MeshBasicMaterial({color:0x00e5ff, wireframe:true}));
+            halo.position.set(matrixNode.x, 0, matrixNode.z);
+            scene.add(halo);
+        }
+    }
+
+    function startSearch() {
+        if(timeline.length > 0 && isPlaying) return;
+
+        timeline = [];
+        const tx = window.targetVector.x;
+        const tz = window.targetVector.z;
+        targetBeam.visible = true;
+        controls.autoRotate = false;
+
+        let currNode = nodes.find(n => n.maxLayer === 2);
+        let currLayer = 2;
+
+        const addFrame = (node, layer) => {
+            timeline.push({
+                pos: new THREE.Vector3(node.x, layer*CONFIG.layerGap, node.z),
+                data: node.data,
+                layer: layer
+            });
+        };
+
+        addFrame(currNode, 2); 
+
+        while(currLayer >= 0) {
+            let changed = true;
+            while(changed) {
+                changed = false;
+                let currDist = Math.hypot(currNode.x - tx, currNode.z - tz);
+                let bestN = null;
+
+                for(let n of currNode.connections[currLayer]) {
+                    let d = Math.hypot(n.x - tx, n.z - tz);
+                    if(d < currDist) {
+                        currDist = d;
+                        bestN = n;
+                    }
+                }
+                
+                if(bestN) {
+                    currNode = bestN;
+                    addFrame(currNode, currLayer);
+                    changed = true;
+                }
+            }
+            
+            if(currLayer > 0) {
+                currLayer--;
+                addFrame(currNode, currLayer);
+            } else {
+                break;
+            }
+        }
+
+        scrubber.max = timeline.length - 1;
+        currentTime = 0;
+        isPlaying = true;
+        agentMesh.visible = true;
+    }
+
+    function updateFromTime(t) {
+        if(timeline.length === 0) return;
+        
+        if(t < 0) t = 0;
+        if(t > timeline.length - 1) t = timeline.length - 1;
+
+        const idx = Math.floor(t);
+        const nextIdx = Math.min(idx+1, timeline.length - 1);
+        const alpha = t - idx;
+
+        const frameA = timeline[idx];
+        const frameB = timeline[nextIdx];
+
+        agentMesh.position.lerpVectors(frameA.pos, frameB.pos, alpha);
+
+        const displayFrame = (alpha < 0.5) ? frameA : frameB;
+        
+        cardTitle.innerText = displayFrame.data.title;
+        cardMeta.innerText = displayFrame.data.meta + ` (Layer ${displayFrame.layer})`;
+        cardDesc.innerText = displayFrame.data.desc;
+        
+        const color = displayFrame.layer === 2 ? '#ff2d55' : (displayFrame.layer === 1 ? '#ffcc00' : '#00e5ff');
+        document.getElementById('data-card').style.borderColor = color;
+        cardMeta.style.color = color;
+    }
+
+    function animate() {
+        requestAnimationFrame(animate);
+
+        if(isPlaying) {
+            currentTime += 0.03;
+            if(currentTime >= timeline.length - 1) {
+                currentTime = timeline.length - 1;
+                isPlaying = false;
+            }
+            scrubber.value = currentTime;
+            updateFromTime(currentTime);
+        }
+
+        controls.update();
+        renderer.render(scene, camera);
+    }
+</script>
+</body>
+</html>

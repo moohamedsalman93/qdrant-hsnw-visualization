@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Qdrant Visualization - Landing Page</title>
+    <style>
+        :root {
+            --bg-color: #0b0b10;
+            --panel-bg: rgba(20, 20, 30, 0.95);
+            --accent: #ff2d55;
+            --cyan: #00e5ff;
+            --text-mute: #889;
+            --border: 1px solid rgba(255,255,255,0.15);
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            background: var(--bg-color);
+            font-family: 'Segoe UI', Roboto, sans-serif;
+            color: white;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+            background-image: 
+                radial-gradient(circle at 20% 50%, rgba(255, 45, 85, 0.1) 0%, transparent 50%),
+                radial-gradient(circle at 80% 50%, rgba(0, 229, 255, 0.1) 0%, transparent 50%);
+        }
+
+        .container {
+            max-width: 1200px;
+            width: 100%;
+        }
+
+        header {
+            text-align: center;
+            margin-bottom: 60px;
+        }
+
+        h1 {
+            font-size: 3rem;
+            margin-bottom: 10px;
+            background: linear-gradient(135deg, var(--accent), var(--cyan));
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+            text-shadow: 0 0 30px rgba(255, 45, 85, 0.3);
+        }
+
+        .subtitle {
+            color: var(--text-mute);
+            font-size: 1.2rem;
+            margin-top: 10px;
+        }
+
+        .cards-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(400px, 1fr));
+            gap: 30px;
+            margin-top: 40px;
+        }
+
+        .card {
+            background: var(--panel-bg);
+            border: var(--border);
+            border-radius: 16px;
+            padding: 40px;
+            transition: all 0.3s ease;
+            cursor: pointer;
+            text-decoration: none;
+            color: white;
+            display: block;
+            backdrop-filter: blur(10px);
+            position: relative;
+            overflow: hidden;
+        }
+
+        .card::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 4px;
+            background: linear-gradient(90deg, var(--accent), var(--cyan));
+            transform: scaleX(0);
+            transition: transform 0.3s ease;
+        }
+
+        .card:hover {
+            transform: translateY(-5px);
+            box-shadow: 0 10px 40px rgba(0, 229, 255, 0.2);
+            border-color: var(--cyan);
+        }
+
+        .card:hover::before {
+            transform: scaleX(1);
+        }
+
+        .card.card-1:hover {
+            box-shadow: 0 10px 40px rgba(255, 45, 85, 0.2);
+            border-color: var(--accent);
+        }
+
+        .card.card-1::before {
+            background: linear-gradient(90deg, var(--accent), #ff6b8a);
+        }
+
+        .card-title {
+            font-size: 1.8rem;
+            font-weight: bold;
+            margin-bottom: 15px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .card-title .icon {
+            font-size: 2rem;
+        }
+
+        .card-1 .card-title {
+            color: var(--accent);
+        }
+
+        .card-2 .card-title {
+            color: var(--cyan);
+        }
+
+        .card-description {
+            color: var(--text-mute);
+            line-height: 1.6;
+            font-size: 1rem;
+            margin-bottom: 20px;
+        }
+
+        .card-features {
+            list-style: none;
+            margin-top: 20px;
+        }
+
+        .card-features li {
+            padding: 8px 0;
+            color: #ccc;
+            font-size: 0.9rem;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .card-features li::before {
+            content: '→';
+            color: var(--cyan);
+            font-weight: bold;
+        }
+
+        .card-1 .card-features li::before {
+            color: var(--accent);
+        }
+
+        .footer {
+            margin-top: 60px;
+            text-align: center;
+            color: var(--text-mute);
+            font-size: 0.9rem;
+        }
+
+        @media (max-width: 768px) {
+            h1 {
+                font-size: 2rem;
+            }
+
+            .cards-grid {
+                grid-template-columns: 1fr;
+            }
+
+            .card {
+                padding: 30px;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>Qdrant Visualization</h1>
+            <div class="subtitle">Explore Hierarchical Navigable Small World (HNSW) Graphs</div>
+        </header>
+
+        <div class="cards-grid">
+            <a href="graph-logic.html" class="card card-1">
+                <div class="card-title">
+                    <span class="icon">🔍</span>
+                    <span>Graph Logic Visualization</span>
+                </div>
+                <div class="card-description">
+                    Understand how HNSW graphs work through an interactive visualization. Explore the hierarchical structure with timeline controls and see how the search algorithm navigates through different layers.
+                </div>
+                <ul class="card-features">
+                    <li>Interactive timeline scrubber</li>
+                    <li>Layer-by-layer exploration</li>
+                    <li>Step-by-step search process</li>
+                    <li>Visual explanation of HNSW mechanics</li>
+                </ul>
+            </a>
+
+            <a href="real-world.html" class="card card-2">
+                <div class="card-title">
+                    <span class="icon">🎬</span>
+                    <span>Real-World Example: Movies</span>
+                </div>
+                <div class="card-description">
+                    See Qdrant in action with a practical example. Search for "The Matrix" in a movie database and watch how the algorithm navigates through genre layers to find the target.
+                </div>
+                <ul class="card-features">
+                    <li>Movie database simulation</li>
+                    <li>Genre-based hierarchical search</li>
+                    <li>Real-time data card updates</li>
+                    <li>Practical use case demonstration</li>
+                </ul>
+            </a>
+        </div>
+
+        <div class="footer">
+            <p>Built with Three.js • Qdrant Vector Database Visualization</p>
+        </div>
+    </div>
+</body>
+</html>
+
